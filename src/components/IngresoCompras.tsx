@@ -1,6 +1,14 @@
 import React, { useState } from 'react';
 import { CreditCard, Responsible, Purchase } from '../types';
-import { formatCurrency, formatMonthYear, getCurrentMonthStr, generateId, getPurchaseStatus } from '../lib/utils';
+import {
+  formatCurrency,
+  formatMonthYear,
+  getCurrentMonthStr,
+  generateId,
+  getPurchaseStatus,
+  cleanNumericInput,
+  numberToInputValue,
+} from '../lib/utils';
 import { optimizeReceiptImage } from '../lib/imageOptimizer';
 import { Plus, Search, Trash2, Edit2, ShoppingCart, Percent, Camera, Image as ImageIcon, Eye, X, Download, AlertCircle, CheckCircle2, Sparkles, Filter, RefreshCw, Cloud, Loader2 } from 'lucide-react';
 
@@ -39,11 +47,11 @@ export const IngresoCompras: React.FC<IngresoComprasProps> = ({
   const [firstPaymentMonth, setFirstPaymentMonth] = useState<string>(currentMonth);
   const [totalAmount, setTotalAmount] = useState<string>('');
   const [description, setDescription] = useState<string>('');
-  const [installmentsCount, setInstallmentsCount] = useState<number>(1);
+  const [installmentsCount, setInstallmentsCount] = useState<string>('1');
   const [installmentAmount, setInstallmentAmount] = useState<string>('');
   const [isCustomInstallmentAmount, setIsCustomInstallmentAmount] = useState<boolean>(false);
   const [responsibleId, setResponsibleId] = useState<string>(responsibles[0]?.id || '');
-  const [percentageToPay, setPercentageToPay] = useState<number>(100);
+  const [percentageToPay, setPercentageToPay] = useState<string>('100');
   const [receiptUrl, setReceiptUrl] = useState<string | undefined>(undefined);
   const [notes, setNotes] = useState<string>('');
 
@@ -60,21 +68,38 @@ export const IngresoCompras: React.FC<IngresoComprasProps> = ({
   const [searchTerm, setSearchTerm] = useState<string>('');
 
   // Auto calculate installment amount when total amount or installments count changes
-  const handleTotalAmountChange = (val: string) => {
+  const handleTotalAmountChange = (rawVal: string) => {
+    const val = cleanNumericInput(rawVal);
     setTotalAmount(val);
     const num = parseFloat(val) || 0;
-    if (!isCustomInstallmentAmount && installmentsCount > 0) {
-      setInstallmentAmount(Math.round(num / installmentsCount).toString());
+    const countNum = parseInt(installmentsCount, 10) || 0;
+    if (!isCustomInstallmentAmount) {
+      setInstallmentAmount(num > 0 && countNum > 0 ? Math.round(num / countNum).toString() : '');
     }
   };
 
-  const handleInstallmentsCountChange = (count: number) => {
-    const validCount = Math.max(1, count);
-    setInstallmentsCount(validCount);
+  const handleInstallmentsCountChange = (rawVal: string) => {
+    const cleaned = cleanNumericInput(rawVal);
+    setInstallmentsCount(cleaned);
+    const parsedCount = parseInt(cleaned, 10) || 0;
     const num = parseFloat(totalAmount) || 0;
-    if (!isCustomInstallmentAmount && validCount > 0) {
-      setInstallmentAmount(Math.round(num / validCount).toString());
+    if (!isCustomInstallmentAmount) {
+      setInstallmentAmount(num > 0 && parsedCount > 0 ? Math.round(num / parsedCount).toString() : '');
     }
+  };
+
+  const handlePercentageChange = (rawVal: string) => {
+    const cleaned = cleanNumericInput(rawVal);
+    if (cleaned === '') {
+      setPercentageToPay('');
+      return;
+    }
+    const parsed = parseInt(cleaned, 10);
+    if (!Number.isNaN(parsed) && parsed > 100) {
+      setPercentageToPay('100');
+      return;
+    }
+    setPercentageToPay(cleaned);
   };
 
   const handleReceiptFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -104,11 +129,11 @@ export const IngresoCompras: React.FC<IngresoComprasProps> = ({
     setFirstPaymentMonth(currentMonth);
     setTotalAmount('');
     setDescription('');
-    setInstallmentsCount(1);
+    setInstallmentsCount('1');
     setInstallmentAmount('');
     setIsCustomInstallmentAmount(false);
     setResponsibleId(responsibles[0]?.id || '');
-    setPercentageToPay(100);
+    setPercentageToPay('100');
     setReceiptUrl(undefined);
     setImageSizeInfo(null);
     setImageError(null);
@@ -125,13 +150,13 @@ export const IngresoCompras: React.FC<IngresoComprasProps> = ({
     setCardId(p.cardId);
     setPurchaseDate(p.purchaseDate);
     setFirstPaymentMonth(p.firstPaymentMonth);
-    setTotalAmount(p.totalAmount.toString());
+    setTotalAmount(numberToInputValue(p.totalAmount));
     setDescription(p.description);
-    setInstallmentsCount(p.installmentsCount);
-    setInstallmentAmount(p.installmentAmount.toString());
+    setInstallmentsCount(numberToInputValue(p.installmentsCount) || '1');
+    setInstallmentAmount(numberToInputValue(p.installmentAmount));
     setIsCustomInstallmentAmount(true);
     setResponsibleId(p.responsibleId);
-    setPercentageToPay(p.percentageToPay);
+    setPercentageToPay(numberToInputValue(p.percentageToPay) || '100');
     setReceiptUrl(p.receiptUrl);
     setNotes(p.notes || '');
     setIsFormOpen(true);
@@ -142,7 +167,9 @@ export const IngresoCompras: React.FC<IngresoComprasProps> = ({
     if (!description.trim()) return;
 
     const parsedTotal = parseFloat(totalAmount) || 0;
-    const parsedInstallment = parseFloat(installmentAmount) || (installmentsCount > 0 ? Math.round(parsedTotal / installmentsCount) : parsedTotal);
+    const parsedCount = Math.min(48, Math.max(1, parseInt(installmentsCount, 10) || 1));
+    const parsedPercentage = Math.min(100, Math.max(1, parseInt(percentageToPay, 10) || 100));
+    const parsedInstallment = parseFloat(installmentAmount) || (parsedCount > 0 ? Math.round(parsedTotal / parsedCount) : parsedTotal);
 
     const purchaseData: Purchase = {
       id: editingId || generateId(),
@@ -151,10 +178,10 @@ export const IngresoCompras: React.FC<IngresoComprasProps> = ({
       firstPaymentMonth: firstPaymentMonth || purchaseDate.substring(0, 7),
       totalAmount: parsedTotal,
       description: description.trim(),
-      installmentsCount: Math.max(1, installmentsCount),
+      installmentsCount: parsedCount,
       installmentAmount: parsedInstallment,
       responsibleId,
-      percentageToPay: percentageToPay > 0 ? percentageToPay : 100,
+      percentageToPay: parsedPercentage,
       receiptUrl: receiptUrl || undefined,
       notes: notes.trim(),
       createdAt: new Date().toISOString(),
@@ -436,6 +463,9 @@ export const IngresoCompras: React.FC<IngresoComprasProps> = ({
                   step="1"
                   placeholder="Ej: 150000"
                   value={totalAmount}
+                  onFocus={(e) => {
+                    if (e.currentTarget.value === '0') e.currentTarget.select();
+                  }}
                   onChange={(e) => handleTotalAmountChange(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all outline-none"
                   required
@@ -451,8 +481,12 @@ export const IngresoCompras: React.FC<IngresoComprasProps> = ({
                   type="number"
                   min="1"
                   max="48"
+                  placeholder="1"
                   value={installmentsCount}
-                  onChange={(e) => handleInstallmentsCountChange(parseInt(e.target.value) || 1)}
+                  onFocus={(e) => {
+                    if (e.currentTarget.value === '0') e.currentTarget.select();
+                  }}
+                  onChange={(e) => handleInstallmentsCountChange(e.target.value)}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all outline-none"
                   required
                 />
@@ -472,9 +506,12 @@ export const IngresoCompras: React.FC<IngresoComprasProps> = ({
                   step="1"
                   placeholder="Ej: 15000"
                   value={installmentAmount}
+                  onFocus={(e) => {
+                    if (e.currentTarget.value === '0') e.currentTarget.select();
+                  }}
                   onChange={(e) => {
                     setIsCustomInstallmentAmount(true);
-                    setInstallmentAmount(e.target.value);
+                    setInstallmentAmount(cleanNumericInput(e.target.value));
                   }}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all outline-none"
                   required
@@ -491,8 +528,12 @@ export const IngresoCompras: React.FC<IngresoComprasProps> = ({
                     type="number"
                     min="1"
                     max="100"
+                    placeholder="100"
                     value={percentageToPay}
-                    onChange={(e) => setPercentageToPay(Math.min(100, Math.max(1, parseInt(e.target.value) || 100)))}
+                    onFocus={(e) => {
+                      if (e.currentTarget.value === '0') e.currentTarget.select();
+                    }}
+                    onChange={(e) => handlePercentageChange(e.target.value)}
                     className="w-full bg-slate-50 border border-slate-300 rounded-xl pl-3 pr-8 py-2.5 text-sm text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all outline-none"
                   />
                   <Percent className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />

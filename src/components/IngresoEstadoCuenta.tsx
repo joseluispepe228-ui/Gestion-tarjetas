@@ -1,6 +1,14 @@
 import React, { useState } from 'react';
 import { CreditCard, MonthlyStatement, Purchase } from '../types';
-import { formatCurrency, formatMonthYear, getCurrentMonthStr, getInstallmentForMonth, generateId } from '../lib/utils';
+import {
+  formatCurrency,
+  formatMonthYear,
+  getCurrentMonthStr,
+  getInstallmentForMonth,
+  generateId,
+  cleanNumericInput,
+  numberToInputValue,
+} from '../lib/utils';
 import { FileText, Calendar, AlertCircle, Save, CheckCircle2 } from 'lucide-react';
 
 interface IngresoEstadoCuentaProps {
@@ -25,13 +33,13 @@ export const IngresoEstadoCuenta: React.FC<IngresoEstadoCuentaProps> = ({
     const initialAmounts: { [cardId: string]: string } = {};
     cards.forEach((c) => {
       const existing = statements.find((s) => s.cardId === c.id && s.month === selectedMonth);
-      initialAmounts[c.id] = existing ? existing.statementTotal.toString() : '';
+      initialAmounts[c.id] = existing ? numberToInputValue(existing.statementTotal) : '';
     });
     setStatementAmounts(initialAmounts);
   }, [selectedMonth, cards, statements]);
 
   const handleAmountChange = (cardId: string, value: string) => {
-    setStatementAmounts((prev) => ({ ...prev, [cardId]: value }));
+    setStatementAmounts((prev) => ({ ...prev, [cardId]: cleanNumericInput(value) }));
   };
 
   const handleSaveCardStatement = (cardId: string) => {
@@ -141,6 +149,9 @@ export const IngresoEstadoCuenta: React.FC<IngresoEstadoCuentaProps> = ({
                       step="1"
                       placeholder="Ej: 185000"
                       value={rawInput}
+                      onFocus={(e) => {
+                        if (e.currentTarget.value === '0') e.currentTarget.select();
+                      }}
                       onChange={(e) => handleAmountChange(card.id, e.target.value)}
                       className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-base font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
                     />

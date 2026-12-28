@@ -7,6 +7,8 @@ import {
   getInstallmentForMonth,
   GENERAL_ADMIN_FEE_CARD_ID,
   getResponsibleMonthlyAdminFee,
+  cleanNumericInput,
+  numberToInputValue,
 } from '../lib/utils';
 import {
   Calculator,
@@ -99,7 +101,7 @@ export const GastosAdministrativos: React.FC<GastosAdministrativosProps> = ({
     const initialMap: { [respId: string]: string } = {};
     responsibles.forEach((r) => {
       const resolved = getResponsibleMonthlyAdminFee(adminFees, selectedMonth, r.id);
-      initialMap[r.id] = resolved.amount.toString();
+      initialMap[r.id] = numberToInputValue(resolved.amount);
     });
     setManualFees(initialMap);
   }, [selectedMonth, adminFees, responsibles]);
@@ -109,7 +111,7 @@ export const GastosAdministrativos: React.FC<GastosAdministrativosProps> = ({
   );
 
   const handleInputChange = (respId: string, val: string) => {
-    setManualFees((prev) => ({ ...prev, [respId]: val }));
+    setManualFees((prev) => ({ ...prev, [respId]: cleanNumericInput(val) }));
   };
 
   // Helper: Prorate total difference equally among active responsibles
@@ -124,9 +126,9 @@ export const GastosAdministrativos: React.FC<GastosAdministrativosProps> = ({
 
     responsibles.forEach((r) => {
       if (targetList.some((t) => t.id === r.id)) {
-        updatedMap[r.id] = share.toString();
+        updatedMap[r.id] = numberToInputValue(share);
       } else {
-        updatedMap[r.id] = '0';
+        updatedMap[r.id] = '';
       }
     });
 
@@ -142,9 +144,9 @@ export const GastosAdministrativos: React.FC<GastosAdministrativosProps> = ({
       const rSum = responsibleStatsMap[r.id]?.installmentsSum || 0;
       if (rSum > 0) {
         const propShare = Math.round((rSum / totalInstallmentsAllCards) * differenceAmount);
-        updatedMap[r.id] = propShare.toString();
+        updatedMap[r.id] = numberToInputValue(propShare);
       } else {
-        updatedMap[r.id] = '0';
+        updatedMap[r.id] = '';
       }
     });
 
@@ -377,7 +379,7 @@ export const GastosAdministrativos: React.FC<GastosAdministrativosProps> = ({
               cardIds: new Set<string>(),
             };
             const resolved = getResponsibleMonthlyAdminFee(adminFees, selectedMonth, resp.id);
-            const currentVal = manualFees[resp.id] ?? '0';
+            const currentVal = manualFees[resp.id] ?? '';
             const numericFee = Math.max(0, parseFloat(currentVal) || 0);
             const estimatedTotal = stats.installmentsSum + numericFee;
 
@@ -420,6 +422,9 @@ export const GastosAdministrativos: React.FC<GastosAdministrativosProps> = ({
                       step="1"
                       placeholder="0"
                       value={currentVal}
+                      onFocus={(e) => {
+                        if (e.currentTarget.value === '0') e.currentTarget.select();
+                      }}
                       onChange={(e) => handleInputChange(resp.id, e.target.value)}
                       className="w-full sm:w-36 bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none text-right"
                     />

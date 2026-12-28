@@ -237,3 +237,21 @@ export function getResponsibleMonthlyAdminFee(
   };
 }
 
+/**
+ * Strips leading zeros before digits (e.g. "0499" -> "499") while keeping empty strings blank.
+ */
+export function cleanNumericInput(raw: string): string {
+  if (raw === '') return '';
+  return raw.replace(/^0+(?=\d)/, '');
+}
+
+/**
+ * Converts a stored numeric value to an input string, rendering 0 as empty so users never have to delete a sticky 0.
+ */
+export function numberToInputValue(value: number | undefined | null): string {
+  if (value === undefined || value === null || Number.isNaN(value) || value === 0) {
+    return '';
+  }
+  return value.toString();
+}
+

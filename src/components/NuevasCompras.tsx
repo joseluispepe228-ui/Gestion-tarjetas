@@ -1,6 +1,12 @@
 import React, { useState } from 'react';
 import { CreditCard, Responsible, NewPurchase, Purchase } from '../types';
-import { formatCurrency, generateId, formatMonthYear } from '../lib/utils';
+import {
+  formatCurrency,
+  generateId,
+  formatMonthYear,
+  cleanNumericInput,
+  numberToInputValue,
+} from '../lib/utils';
 import { optimizeReceiptImage } from '../lib/imageOptimizer';
 import { Plus, Search, Trash2, Edit2, ShoppingBag, Camera, Image as ImageIcon, Eye, X, Download, ArrowRight, CheckCircle, Loader2, AlertCircle } from 'lucide-react';
 
@@ -33,7 +39,7 @@ export const NuevasCompras: React.FC<NuevasComprasProps> = ({
   const [cardId, setCardId] = useState<string>(cards[0]?.id || 'ripley');
   const [totalAmount, setTotalAmount] = useState<string>('');
   const [responsibleId, setResponsibleId] = useState<string>(responsibles[0]?.id || '');
-  const [installmentsCount, setInstallmentsCount] = useState<number>(1);
+  const [installmentsCount, setInstallmentsCount] = useState<string>('1');
   const [receiptUrl, setReceiptUrl] = useState<string | undefined>(undefined);
   const [description, setDescription] = useState<string>('');
   const [notes, setNotes] = useState<string>('');
@@ -76,7 +82,7 @@ export const NuevasCompras: React.FC<NuevasComprasProps> = ({
     setCardId(cards[0]?.id || 'ripley');
     setTotalAmount('');
     setResponsibleId(responsibles[0]?.id || '');
-    setInstallmentsCount(1);
+    setInstallmentsCount('1');
     setReceiptUrl(undefined);
     setImageSizeInfo(null);
     setImageError(null);
@@ -93,9 +99,9 @@ export const NuevasCompras: React.FC<NuevasComprasProps> = ({
     setEditingId(p.id);
     setPurchaseDate(p.purchaseDate);
     setCardId(p.cardId);
-    setTotalAmount(p.totalAmount.toString());
+    setTotalAmount(numberToInputValue(p.totalAmount));
     setResponsibleId(p.responsibleId);
-    setInstallmentsCount(p.installmentsCount);
+    setInstallmentsCount(numberToInputValue(p.installmentsCount) || '1');
     setReceiptUrl(p.receiptUrl);
     setDescription(p.description);
     setNotes(p.notes || '');
@@ -107,6 +113,7 @@ export const NuevasCompras: React.FC<NuevasComprasProps> = ({
     if (!description.trim()) return;
 
     const parsedTotal = parseFloat(totalAmount) || 0;
+    const parsedCount = Math.min(48, Math.max(1, parseInt(installmentsCount, 10) || 1));
 
     const item: NewPurchase = {
       id: editingId || generateId(),
@@ -114,7 +121,7 @@ export const NuevasCompras: React.FC<NuevasComprasProps> = ({
       cardId,
       totalAmount: parsedTotal,
       responsibleId,
-      installmentsCount: Math.max(1, installmentsCount),
+      installmentsCount: parsedCount,
       receiptUrl: receiptUrl || undefined,
       description: description.trim(),
       notes: notes.trim(),
@@ -303,7 +310,10 @@ export const NuevasCompras: React.FC<NuevasComprasProps> = ({
                   step="1"
                   placeholder="Ej: 45000"
                   value={totalAmount}
-                  onChange={(e) => setTotalAmount(e.target.value)}
+                  onFocus={(e) => {
+                    if (e.currentTarget.value === '0') e.currentTarget.select();
+                  }}
+                  onChange={(e) => setTotalAmount(cleanNumericInput(e.target.value))}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all outline-none"
                   required
                 />
@@ -320,8 +330,12 @@ export const NuevasCompras: React.FC<NuevasComprasProps> = ({
                   type="number"
                   min="1"
                   max="48"
+                  placeholder="1"
                   value={installmentsCount}
-                  onChange={(e) => setInstallmentsCount(parseInt(e.target.value) || 1)}
+                  onFocus={(e) => {
+                    if (e.currentTarget.value === '0') e.currentTarget.select();
+                  }}
+                  onChange={(e) => setInstallmentsCount(cleanNumericInput(e.target.value))}
                   className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2.5 text-sm text-slate-800 focus:ring-2 focus:ring-indigo-500 focus:bg-white transition-all outline-none"
                   required
                 />
