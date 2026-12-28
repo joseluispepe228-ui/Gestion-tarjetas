@@ -1,4 +1,4 @@
-import { Purchase, InstallmentDetail } from '../types';
+import { Purchase, InstallmentDetail, AdminFeeAllocation } from '../types';
 
 /**
  * Formats a number to CLP / standard currency format without decimals (e.g. "$ 120.500")
@@ -180,3 +180,60 @@ export function getPurchaseStatus(purchase: Purchase, referenceMonthStr: string 
 export function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).substring(2, 7);
 }
+
+/**
+ * Reserved cardId for general (non card-specific) monthly administrative fees per responsible.
+ * Preserves all existing per-card adminFees documents in Firestore without deleting anything.
+ */
+export const GENERAL_ADMIN_FEE_CARD_ID = 'general';
+
+/**
+ * Sums legacy per-card admin fee records for a responsible in a given month.
+ */
+export function getLegacyPerCardAdminFeeSum(
+  adminFees: AdminFeeAllocation[],
+  month: string,
+  responsibleId: string
+): number {
+  return adminFees
+    .filter(
+      (a) =>
+        a.month === month &&
+        a.responsibleId === responsibleId &&
+        a.cardId !== GENERAL_ADMIN_FEE_CARD_ID
+    )
+    .reduce((sum, a) => sum + (Number(a.allocatedAmount) || 0), 0);
+}
+
+/**
+ * Resolves the general monthly administrative fee for a responsible.
+ * Prefers the 'general' record if present; otherwise falls back to summing any legacy per-card records.
+ */
+export function getResponsibleMonthlyAdminFee(
+  adminFees: AdminFeeAllocation[],
+  month: string,
+  responsibleId: string
+): { amount: number; isGeneral: boolean; legacySum: number } {
+  const generalRecord = adminFees.find(
+    (a) =>
+      a.month === month &&
+      a.responsibleId === responsibleId &&
+      a.cardId === GENERAL_ADMIN_FEE_CARD_ID
+  );
+  const legacySum = getLegacyPerCardAdminFeeSum(adminFees, month, responsibleId);
+
+  if (generalRecord) {
+    return {
+      amount: Number(generalRecord.allocatedAmount) || 0,
+      isGeneral: true,
+      legacySum,
+    };
+  }
+
+  return {
+    amount: legacySum,
+    isGeneral: false,
+    legacySum,
+  };
+}
+

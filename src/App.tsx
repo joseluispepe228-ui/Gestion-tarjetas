@@ -171,6 +171,16 @@ export default function App() {
     const cardId = allocations[0].cardId;
     const month = allocations[0].month;
 
+    const changedAllocations = allocations.filter((alloc) => {
+      const existing = appState.adminFees.find(
+        (a) =>
+          a.cardId === alloc.cardId &&
+          a.month === alloc.month &&
+          a.responsibleId === alloc.responsibleId
+      );
+      return !existing || existing.allocatedAmount !== alloc.allocatedAmount;
+    });
+
     setAppState((prev) => {
       const filtered = prev.adminFees.filter(
         (a) => !(a.cardId === cardId && a.month === month)
@@ -181,7 +191,7 @@ export default function App() {
       };
     });
 
-    allocations.forEach((alloc) => syncAdminFeeToFirestore(alloc));
+    changedAllocations.forEach((alloc) => syncAdminFeeToFirestore(alloc));
   };
 
   // Handlers for Responsibles

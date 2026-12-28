@@ -1,7 +1,24 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { CreditCard, Responsible, MonthlyStatement, AdminFeeAllocation, Purchase } from '../types';
-import { formatCurrency, formatMonthYear, getCurrentMonthStr, getInstallmentForMonth, generateId } from '../lib/utils';
-import { Calculator, Calendar, Save, Percent, Users, CheckCircle, RefreshCw } from 'lucide-react';
+import {
+  formatCurrency,
+  formatMonthYear,
+  getCurrentMonthStr,
+  getInstallmentForMonth,
+  GENERAL_ADMIN_FEE_CARD_ID,
+  getResponsibleMonthlyAdminFee,
+} from '../lib/utils';
+import {
+  Calculator,
+  Calendar,
+  Save,
+  Percent,
+  Users,
+  CheckCircle,
+  RefreshCw,
+  CreditCard as CardIcon,
+  Info,
+} from 'lucide-react';
 
 interface GastosAdministrativosProps {
   cards: CreditCard[];
@@ -19,69 +36,83 @@ export const GastosAdministrativos: React.FC<GastosAdministrativosProps> = ({
   statements,
   adminFees,
   purchases,
-  onSaveAdminFee,
   onSaveMultipleAdminFees,
 }) => {
   const [selectedMonth, setSelectedMonth] = useState<string>(getCurrentMonthStr());
-  const [selectedCardId, setSelectedCardId] = useState<string>(cards[0]?.id || 'ripley');
   const [manualFees, setManualFees] = useState<{ [respId: string]: string }>({});
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<boolean>(false);
 
-  // Active Card & Active Statement
-  const activeCard = cards.find((c) => c.id === selectedCardId) || cards[0];
-  const activeStatement = statements.find((s) => s.cardId === selectedCardId && s.month === selectedMonth);
+  // Per-card reference breakdown (read-only) so the user can see the difference for every card
+  const cardBreakdowns = useMemo(() => {
+    return cards.map((card) => {
+      const stmt = statements.find((s) => s.cardId === card.id && s.month === selectedMonth);
+      const statementTotal = stmt ? Number(stmt.statementTotal) || 0 : 0;
+      const installmentsSum = purchases.reduce((sum, p) => {
+        if (p.cardId === card.id) {
+          const inst = getInstallmentForMonth(p, selectedMonth);
+          if (inst) return sum + inst.effectiveAmountToPay;
+        }
+        return sum;
+      }, 0);
+      const difference = statementTotal - installmentsSum;
+      return {
+        card,
+        hasStatement: Boolean(stmt),
+        statementTotal,
+        installmentsSum,
+        difference,
+      };
+    });
+  }, [cards, statements, purchases, selectedMonth]);
 
-  // Calculate sum of active installments for this card & month (using effectiveAmountToPay)
-  const activeInstallmentsSum = purchases.reduce((sum, p) => {
-    if (p.cardId === selectedCardId) {
-      const inst = getInstallmentForMonth(p, selectedMonth);
-      if (inst) {
-        return sum + inst.effectiveAmountToPay;
-      }
-    }
-    return sum;
-  }, 0);
+  // Global totals across ALL cards for selectedMonth
+  const totalStatementsAllCards = cardBreakdowns.reduce((s, b) => s + b.statementTotal, 0);
+  const totalInstallmentsAllCards = cardBreakdowns.reduce((s, b) => s + b.installmentsSum, 0);
+  const rawDifferenceTotal = totalStatementsAllCards - totalInstallmentsAllCards;
+  const differenceAmount = Math.max(0, rawDifferenceTotal);
+  const statementsEnteredCount = cardBreakdowns.filter((b) => b.hasStatement).length;
 
-  const statementTotal = activeStatement ? activeStatement.statementTotal : 0;
-  const differenceAmount = Math.max(0, statementTotal - activeInstallmentsSum);
-
-  // Calculate total admin fees across ALL cards for the selected month
-  const totalAdminFeesAllCards = cards.reduce((total, c) => {
-    const cardStmt = statements.find((s) => s.cardId === c.id && s.month === selectedMonth);
-    const stmtVal = cardStmt ? cardStmt.statementTotal : 0;
-    const cardInstSum = purchases.reduce((s, p) => {
-      if (p.cardId === c.id) {
-        const inst = getInstallmentForMonth(p, selectedMonth);
-        if (inst) return s + inst.effectiveAmountToPay;
-      }
-      return s;
-    }, 0);
-    return total + Math.max(0, stmtVal - cardInstSum);
-  }, 0);
-
-  // Load existing allocations into local state when card or month changes
-  React.useEffect(() => {
-    const existingForCard = adminFees.filter((a) => a.cardId === selectedCardId && a.month === selectedMonth);
-    const initialMap: { [respId: string]: string } = {};
-
+  // Per-responsible purchase totals across ALL cards for selectedMonth
+  const responsibleStatsMap = useMemo(() => {
+    const map: { [respId: string]: { installmentsSum: number; purchasesCount: number; cardIds: Set<string> } } = {};
     responsibles.forEach((r) => {
-      const found = existingForCard.find((a) => a.responsibleId === r.id);
-      initialMap[r.id] = found ? found.allocatedAmount.toString() : '0';
+      map[r.id] = { installmentsSum: 0, purchasesCount: 0, cardIds: new Set<string>() };
     });
 
-    setManualFees(initialMap);
-  }, [selectedCardId, selectedMonth, adminFees, responsibles]);
+    purchases.forEach((p) => {
+      const inst = getInstallmentForMonth(p, selectedMonth);
+      if (inst) {
+        if (!map[p.responsibleId]) {
+          map[p.responsibleId] = { installmentsSum: 0, purchasesCount: 0, cardIds: new Set<string>() };
+        }
+        map[p.responsibleId].installmentsSum += inst.effectiveAmountToPay;
+        map[p.responsibleId].purchasesCount += 1;
+        map[p.responsibleId].cardIds.add(p.cardId);
+      }
+    });
 
-  // Active responsibles who actually have purchases on this card in this month
-  const responsiblesWithPurchases = responsibles.filter((r) => {
-    return purchases.some((p) => p.cardId === selectedCardId && p.responsibleId === r.id && getInstallmentForMonth(p, selectedMonth));
-  });
+    return map;
+  }, [purchases, responsibles, selectedMonth]);
+
+  // Load saved general admin fees (or fall back to sum of legacy per-card records) into local draft state
+  useEffect(() => {
+    const initialMap: { [respId: string]: string } = {};
+    responsibles.forEach((r) => {
+      const resolved = getResponsibleMonthlyAdminFee(adminFees, selectedMonth, r.id);
+      initialMap[r.id] = resolved.amount.toString();
+    });
+    setManualFees(initialMap);
+  }, [selectedMonth, adminFees, responsibles]);
+
+  const responsiblesWithPurchases = responsibles.filter(
+    (r) => (responsibleStatsMap[r.id]?.purchasesCount || 0) > 0
+  );
 
   const handleInputChange = (respId: string, val: string) => {
     setManualFees((prev) => ({ ...prev, [respId]: val }));
   };
 
-  // Helper: Prorate Equally among active responsibles
+  // Helper: Prorate total difference equally among active responsibles
   const handleProrateEqually = () => {
     if (differenceAmount <= 0) return;
     const targetList = responsiblesWithPurchases.length > 0 ? responsiblesWithPurchases : responsibles;
@@ -102,30 +133,15 @@ export const GastosAdministrativos: React.FC<GastosAdministrativosProps> = ({
     setManualFees(updatedMap);
   };
 
-  // Helper: Prorate Proportionally to Cuotas
+  // Helper: Prorate total difference proportionally to each responsible's total purchases across all cards
   const handleProrateProportionally = () => {
-    if (differenceAmount <= 0 || activeInstallmentsSum <= 0) return;
-
-    // Calculate sum per responsible
-    const respSumMap: { [respId: string]: number } = {};
-    responsibles.forEach((r) => {
-      respSumMap[r.id] = 0;
-    });
-
-    purchases.forEach((p) => {
-      if (p.cardId === selectedCardId) {
-        const inst = getInstallmentForMonth(p, selectedMonth);
-        if (inst) {
-          respSumMap[p.responsibleId] = (respSumMap[p.responsibleId] || 0) + inst.effectiveAmountToPay;
-        }
-      }
-    });
+    if (differenceAmount <= 0 || totalInstallmentsAllCards <= 0) return;
 
     const updatedMap: { [respId: string]: string } = { ...manualFees };
     responsibles.forEach((r) => {
-      const rSum = respSumMap[r.id] || 0;
+      const rSum = responsibleStatsMap[r.id]?.installmentsSum || 0;
       if (rSum > 0) {
-        const propShare = Math.round((rSum / activeInstallmentsSum) * differenceAmount);
+        const propShare = Math.round((rSum / totalInstallmentsAllCards) * differenceAmount);
         updatedMap[r.id] = propShare.toString();
       } else {
         updatedMap[r.id] = '0';
@@ -135,17 +151,21 @@ export const GastosAdministrativos: React.FC<GastosAdministrativosProps> = ({
     setManualFees(updatedMap);
   };
 
-  // Save All Allocations for this card & month
+  // Save general monthly admin fees for each responsible (never deletes legacy per-card records)
   const handleSaveAll = () => {
     const allocationsToSave: AdminFeeAllocation[] = responsibles.map((r) => {
-      const existing = adminFees.find(
-        (a) => a.cardId === selectedCardId && a.month === selectedMonth && a.responsibleId === r.id
+      const existingGeneral = adminFees.find(
+        (a) =>
+          a.cardId === GENERAL_ADMIN_FEE_CARD_ID &&
+          a.month === selectedMonth &&
+          a.responsibleId === r.id
       );
-      const val = parseFloat(manualFees[r.id]) || 0;
+      const parsedVal = parseFloat(manualFees[r.id]);
+      const val = isNaN(parsedVal) || parsedVal < 0 ? 0 : Math.round(parsedVal);
 
       return {
-        id: existing ? existing.id : generateId(),
-        cardId: selectedCardId,
+        id: existingGeneral ? existingGeneral.id : `${GENERAL_ADMIN_FEE_CARD_ID}_${selectedMonth}_${r.id}`,
+        cardId: GENERAL_ADMIN_FEE_CARD_ID,
         month: selectedMonth,
         responsibleId: r.id,
         allocatedAmount: val,
@@ -157,9 +177,18 @@ export const GastosAdministrativos: React.FC<GastosAdministrativosProps> = ({
     setTimeout(() => setSaveSuccessMsg(false), 2500);
   };
 
-  // Sum of allocated fees in form
-  const totalAllocatedInForm = Object.values(manualFees).reduce<number>((s, v) => s + (parseFloat(v as string) || 0), 0);
+  const totalAllocatedInForm = Object.values(manualFees).reduce<number>(
+    (s, v) => s + (Math.max(0, parseFloat(v as string) || 0)),
+    0
+  );
   const remainingToAllocate = differenceAmount - totalAllocatedInForm;
+
+  const hasAnyGeneralSaved = adminFees.some(
+    (a) => a.month === selectedMonth && a.cardId === GENERAL_ADMIN_FEE_CARD_ID
+  );
+  const hasAnyLegacySaved = adminFees.some(
+    (a) => a.month === selectedMonth && a.cardId !== GENERAL_ADMIN_FEE_CARD_ID && a.allocatedAmount > 0
+  );
 
   return (
     <div className="space-y-6">
@@ -170,14 +199,14 @@ export const GastosAdministrativos: React.FC<GastosAdministrativosProps> = ({
             <Calculator className="w-4 h-4" />
             <span>Módulo 3</span>
           </div>
-          <h2 className="text-xl font-bold text-slate-800">Conciliación y Gastos Administrativos</h2>
+          <h2 className="text-xl font-bold text-slate-800">Gastos Administrativos Generales del Mes</h2>
           <p className="text-sm text-slate-500">
-            Calcula la diferencia entre el estado de cuenta y las cuotas del mes, y asígnala a los responsables.
+            Ingresa manualmente el monto general de gastos administrativos para cada responsable, usando como referencia la diferencia total entre los estados de cuenta y la suma de todas las compras.
           </p>
         </div>
 
-        {/* Filters */}
-        <div className="flex flex-wrap items-center gap-3">
+        {/* Month Selector */}
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
           <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 p-2 rounded-xl">
             <Calendar className="w-4 h-4 text-slate-500" />
             <input
@@ -190,93 +219,121 @@ export const GastosAdministrativos: React.FC<GastosAdministrativosProps> = ({
         </div>
       </div>
 
-      {/* Card selector tabs */}
-      <div className="flex items-center gap-2 border-b border-slate-200 overflow-x-auto pb-1">
-        {cards.map((card) => {
-          const isActive = card.id === selectedCardId;
-          return (
-            <button
-              key={card.id}
-              onClick={() => setSelectedCardId(card.id)}
-              className={`px-4 py-2.5 rounded-t-xl font-semibold text-xs flex items-center gap-2 border-b-2 transition-all cursor-pointer whitespace-nowrap ${
-                isActive
-                  ? 'border-indigo-600 text-indigo-600 bg-white shadow-xs'
-                  : 'border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/60'
-              }`}
-            >
-              <span
-                className="w-2.5 h-2.5 rounded-full"
-                style={{ backgroundColor: card.color || '#6366F1' }}
-              />
-              <span>{card.name}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Reconciliation Summary Dashboard */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Step 1: Estado de Cuenta */}
+      {/* Global Reconciliation Summary Dashboard */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
           <div>
             <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">
-              1. Estado de Cuentas ({activeCard.name})
+              1. Total Estados de Cuenta ({cards.length} tarjetas)
             </div>
-            <div className="text-2xl font-extrabold text-slate-800">{formatCurrency(statementTotal)}</div>
+            <div className="text-2xl font-extrabold text-slate-800">
+              {formatCurrency(totalStatementsAllCards)}
+            </div>
             <p className="text-xs text-slate-500 mt-1">
-              {activeStatement ? 'Monto ingresado en Módulo 2' : 'Pendiente ingresar en Módulo 2'}
+              {statementsEnteredCount} de {cards.length} tarjetas ingresadas en Módulo 2
             </p>
           </div>
         </div>
 
-        {/* Step 2: Suma de Cuotas */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
           <div>
             <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-1">
-              2. Suma de Cuotas ({formatMonthYear(selectedMonth)})
+              2. Suma de Compras ({formatMonthYear(selectedMonth)})
             </div>
-            <div className="text-2xl font-extrabold text-slate-800">{formatCurrency(activeInstallmentsSum)}</div>
-            <p className="text-xs text-slate-500 mt-1">Suma de compras asignadas para este mes</p>
-          </div>
-        </div>
-
-        {/* Step 3: Diferencia a Repartir (Tarjeta Activa) */}
-        <div className="bg-indigo-50/80 p-5 rounded-2xl border border-indigo-200 shadow-sm flex flex-col justify-between">
-          <div>
-            <div className="text-xs font-bold text-indigo-700 uppercase tracking-wider mb-1">
-              Diferencia ({activeCard.name})
+            <div className="text-2xl font-extrabold text-slate-800">
+              {formatCurrency(totalInstallmentsAllCards)}
             </div>
-            <div className="text-2xl font-extrabold text-indigo-900">{formatCurrency(differenceAmount)}</div>
-            <p className="text-xs text-indigo-600 mt-1 font-medium">
-              Gasto admin a repartir en esta tarjeta
+            <p className="text-xs text-slate-500 mt-1">
+              Suma de todas las cuotas de todas las tarjetas (Módulo 1)
             </p>
           </div>
         </div>
 
-        {/* Step 4: Suma Total Gastos Administrativos (Todas las Tarjetas) */}
         <div className="bg-amber-50/90 p-5 rounded-2xl border border-amber-200 shadow-sm flex flex-col justify-between">
           <div>
             <div className="text-xs font-bold text-amber-800 uppercase tracking-wider mb-1">
-              Suma Gastos Admin ({cards.length} Tarjetas)
+              3. Diferencia Total a Repartir
             </div>
-            <div className="text-2xl font-extrabold text-amber-900">{formatCurrency(totalAdminFeesAllCards)}</div>
+            <div className={`text-2xl font-extrabold ${rawDifferenceTotal < 0 ? 'text-rose-700' : 'text-amber-900'}`}>
+              {formatCurrency(rawDifferenceTotal)}
+            </div>
             <p className="text-xs text-amber-700 mt-1 font-medium">
-              Total gastos administrativos del mes ({formatMonthYear(selectedMonth)})
+              {rawDifferenceTotal < 0
+                ? 'Las cuotas registradas superan el total de estados de cuenta ingresados'
+                : 'Referencia total de gastos administrativos del mes'}
             </p>
           </div>
         </div>
       </div>
 
-      {/* Manual & Assisted Allocation Table */}
+      {/* Reference Breakdown by Card (Read-only) */}
+      <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-slate-800 flex items-center gap-2">
+            <CardIcon className="w-4 h-4 text-indigo-600" />
+            <span>Referencia de Diferencia por Tarjeta ({formatMonthYear(selectedMonth)})</span>
+          </h3>
+          <span className="text-[11px] text-slate-500">Solo informativo</span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          {cardBreakdowns.map(({ card, hasStatement, statementTotal, installmentsSum, difference }) => (
+            <div
+              key={card.id}
+              className="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-2.5"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: card.color || '#6366F1' }}
+                  />
+                  <span className="font-bold text-slate-800 text-sm">{card.name}</span>
+                </div>
+                <span className="text-[11px] font-medium text-slate-500">
+                  {hasStatement ? 'Estado cargado' : 'Sin estado Módulo 2'}
+                </span>
+              </div>
+
+              <div className="space-y-1 text-xs">
+                <div className="flex justify-between text-slate-600">
+                  <span>Total a pagar (Módulo 2):</span>
+                  <span className="font-semibold text-slate-800">{formatCurrency(statementTotal)}</span>
+                </div>
+                <div className="flex justify-between text-slate-600">
+                  <span>Suma compras (Módulo 1):</span>
+                  <span className="font-semibold text-slate-800">{formatCurrency(installmentsSum)}</span>
+                </div>
+                <div className="flex justify-between pt-1.5 mt-1 border-t border-slate-200">
+                  <span className="font-semibold text-slate-700">Diferencia:</span>
+                  <span
+                    className={`font-bold ${
+                      difference > 0
+                        ? 'text-amber-700'
+                        : difference < 0
+                        ? 'text-rose-600'
+                        : 'text-emerald-700'
+                    }`}
+                  >
+                    {formatCurrency(difference)}
+                  </span>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* General Manual Allocation by Responsible */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 space-y-6">
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 pb-4 border-b border-slate-100">
           <div>
             <h3 className="text-base font-bold text-slate-800 flex items-center gap-2">
               <Users className="w-5 h-5 text-indigo-600" />
-              Asignación de Gastos Administrativos por Familiar
+              Asignación General por Responsable
             </h3>
             <p className="text-xs text-slate-500">
-              Ingresa de forma manual el valor a pagar por cada responsable o utiliza la distribución automática.
+              Ingresa un único monto de gastos administrativos para cada familiar (por ejemplo: $5.000). En el reporte se sumará debajo del total de sus compras.
             </p>
           </div>
 
@@ -292,7 +349,7 @@ export const GastosAdministrativos: React.FC<GastosAdministrativosProps> = ({
             </button>
             <button
               onClick={handleProrateProportionally}
-              disabled={differenceAmount <= 0}
+              disabled={differenceAmount <= 0 || totalInstallmentsAllCards <= 0}
               className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-700 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Percent className="w-3.5 h-3.5" />
@@ -301,40 +358,81 @@ export const GastosAdministrativos: React.FC<GastosAdministrativosProps> = ({
           </div>
         </div>
 
+        {/* Helpful notice when showing legacy per-card sums for a month */}
+        {!hasAnyGeneralSaved && hasAnyLegacySaved && (
+          <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-indigo-800 text-xs">
+            <Info className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+            <span>
+              Mostrando la suma automática de los gastos administrativos que ya tenías ingresados por tarjeta para {formatMonthYear(selectedMonth)}. Tus registros anteriores se conservan intactos; si modificas y guardas aquí, se usará el nuevo monto general.
+            </span>
+          </div>
+        )}
+
         {/* Responsibles Allocation List */}
-        <div className="space-y-4">
+        <div className="space-y-3">
           {responsibles.map((resp) => {
-            const hasPurchasesThisMonth = responsiblesWithPurchases.some((r) => r.id === resp.id);
-            const currentVal = manualFees[resp.id] || '0';
+            const stats = responsibleStatsMap[resp.id] || {
+              installmentsSum: 0,
+              purchasesCount: 0,
+              cardIds: new Set<string>(),
+            };
+            const resolved = getResponsibleMonthlyAdminFee(adminFees, selectedMonth, resp.id);
+            const currentVal = manualFees[resp.id] ?? '0';
+            const numericFee = Math.max(0, parseFloat(currentVal) || 0);
+            const estimatedTotal = stats.installmentsSum + numericFee;
 
             return (
               <div
                 key={resp.id}
-                className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 p-4 rounded-xl border border-slate-100 hover:border-slate-200 bg-slate-50/50 transition-all"
+                className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 p-4 rounded-xl border border-slate-100 hover:border-slate-200 bg-slate-50/50 transition-all"
               >
                 <div className="flex items-center gap-3">
-                  <div className={`w-8 h-8 rounded-full ${resp.avatarBg} text-white flex items-center justify-center font-bold text-xs shadow-xs`}>
+                  <div
+                    className={`w-9 h-9 rounded-full ${resp.avatarBg} text-white flex items-center justify-center font-bold text-xs shadow-xs shrink-0`}
+                  >
                     {resp.name.charAt(0)}
                   </div>
                   <div>
                     <h4 className="font-semibold text-slate-800 text-sm">{resp.name}</h4>
-                    <span className="text-xs text-slate-400">
-                      {hasPurchasesThisMonth ? 'Posee cuotas activas este mes' : 'Sin compras activas este mes'}
-                    </span>
+                    <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span>
+                        {stats.purchasesCount > 0
+                          ? `Compras del mes: ${formatCurrency(stats.installmentsSum)} (${stats.cardIds.size} ${stats.cardIds.size === 1 ? 'tarjeta' : 'tarjetas'})`
+                          : 'Sin compras activas este mes'}
+                      </span>
+                      {!resolved.isGeneral && resolved.legacySum > 0 && (
+                        <span className="text-indigo-600 font-medium">
+                          · Suma anterior por tarjetas: {formatCurrency(resolved.legacySum)}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-3 w-full sm:w-auto">
-                  <span className="text-xs text-slate-500 font-medium whitespace-nowrap">Gasto Admin ($):</span>
-                  <input
-                    type="number"
-                    min="0"
-                    step="1"
-                    placeholder="0"
-                    value={currentVal}
-                    onChange={(e) => handleInputChange(resp.id, e.target.value)}
-                    className="w-full sm:w-40 bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none text-right"
-                  />
+                <div className="flex flex-wrap sm:flex-nowrap items-center gap-4 w-full md:w-auto justify-between md:justify-end">
+                  <div className="flex items-center gap-2.5 w-full sm:w-auto">
+                    <span className="text-xs text-slate-500 font-medium whitespace-nowrap">
+                      Gasto Admin ($):
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="0"
+                      value={currentVal}
+                      onChange={(e) => handleInputChange(resp.id, e.target.value)}
+                      className="w-full sm:w-36 bg-white border border-slate-300 rounded-xl px-3 py-2 text-sm font-bold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none text-right"
+                    />
+                  </div>
+
+                  <div className="text-right min-w-[110px] hidden sm:block">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                      Total Estimado
+                    </div>
+                    <div className="text-sm font-bold text-indigo-700">
+                      {formatCurrency(estimatedTotal)}
+                    </div>
+                  </div>
                 </div>
               </div>
             );
@@ -344,13 +442,27 @@ export const GastosAdministrativos: React.FC<GastosAdministrativosProps> = ({
         {/* Footer & Save */}
         <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row justify-between items-center gap-4">
           <div className="text-xs font-medium">
-            <span className="text-slate-500">Asignado: </span>
+            <span className="text-slate-500">Total Asignado: </span>
             <span className="font-bold text-slate-800">{formatCurrency(totalAllocatedInForm)}</span>
-            <span className="text-slate-400"> de {formatCurrency(differenceAmount)}</span>
-            {Math.abs(remainingToAllocate) > 1 && (
-              <span className={`ml-2 font-bold ${remainingToAllocate > 0 ? 'text-amber-600' : 'text-rose-600'}`}>
-                ({remainingToAllocate > 0 ? `Falta ${formatCurrency(remainingToAllocate)}` : `Excedido ${formatCurrency(Math.abs(remainingToAllocate))}`})
-              </span>
+            {differenceAmount > 0 && (
+              <>
+                <span className="text-slate-400"> de {formatCurrency(differenceAmount)}</span>
+                {Math.abs(remainingToAllocate) > 1 ? (
+                  <span
+                    className={`ml-2 font-bold ${
+                      remainingToAllocate > 0 ? 'text-amber-600' : 'text-rose-600'
+                    }`}
+                  >
+                    (
+                    {remainingToAllocate > 0
+                      ? `Falta ${formatCurrency(remainingToAllocate)}`
+                      : `Excedido ${formatCurrency(Math.abs(remainingToAllocate))}`}
+                    )
+                  </span>
+                ) : (
+                  <span className="ml-2 font-bold text-emerald-600">(Cuadrado)</span>
+                )}
+              </>
             )}
           </div>
 
